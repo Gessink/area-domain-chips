@@ -394,6 +394,42 @@ Giving `chips` any value, including an empty list (`chips: []`, meaning no badge
 
 The visual editor shows this default set pre-filled and lets you edit it, but nothing is written back to the config until something about it actually changes: opening the editor and only touching, say, the heading, leaves `chips` out of the saved config, so the room keeps tracking the card's default rather than freezing whatever it happened to be that day.
 
+### Styling the header chips
+
+The header's chips look exactly like Home Assistant's heading badges by default. A theme (or `card_mod`) can turn them into small chips with these CSS variables; each falls back to the native look, so nothing changes until you set one:
+
+| Variable | Default |
+| --- | --- |
+| `--adc-native-background` | `none` |
+| `--adc-native-padding` | `0` |
+| `--adc-native-border-radius` | `0` |
+| `--adc-native-gap` | `3px` (between icon and value) |
+| `--adc-native-icon-size` | `16px` |
+| `--adc-native-text-color` | `var(--ha-heading-badge-text-color, var(--secondary-text-color))` |
+| `--adc-native-font-size` | `var(--ha-heading-badge-font-size, 14px)` |
+| `--adc-native-font-weight` | `var(--ha-heading-badge-font-weight, 400)` |
+| `--adc-native-line-height` | `var(--ha-heading-badge-line-height, 20px)` |
+
+The space between chips is the existing `--adc-gap`. For example, small rounded chips in a theme with light and dark modes:
+
+```yaml
+My Theme:
+  adc-gap: 4px
+  adc-native-padding: 2px 5px 2px 4px
+  adc-native-gap: 2px
+  adc-native-border-radius: 8px
+  adc-native-icon-size: 14px
+  adc-native-font-size: 12px
+  adc-native-font-weight: 500
+  adc-native-line-height: 18px
+  adc-native-text-color: var(--primary-text-color)
+  modes:
+    light:
+      adc-native-background: "rgba(16, 24, 40, 0.05)"
+    dark:
+      adc-native-background: "rgba(255, 255, 255, 0.06)"
+```
+
 ### Navigating without hardcoding the dashboard
 
 A `navigation_path` with no leading slash is read as relative to whichever dashboard the header currently lives on, worked out from the URL at the moment it is clicked: `detail-woonkamer` becomes `/lovelace/detail-woonkamer` on a dashboard called `lovelace` and `/dashboard-mobile/detail-woonkamer` on one called `dashboard-mobile`, with the exact same config either way. Copy a room's header to a second dashboard and its navigation keeps working there too, instead of always pointing at wherever it was first written for.

@@ -12,7 +12,7 @@
  * https://github.com/Gessink/area-domain-chips
  */
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 
 /* ------------------------------------------------------------------ *
  * State helpers
@@ -1425,23 +1425,25 @@ const STYLES = `
 
   /* Native badge mode: matches Home Assistant's own ha-heading-badge exactly
      (no background, no border, no name line) rather than the pill look, for
-     when the chips sit inside a heading row instead of standing alone. */
+     when the chips sit inside a heading row instead of standing alone.
+     The --adc-native-* variables let a theme turn these into small chips;
+     their fallbacks are the native look, so nothing changes until set. */
   .wrap.native { gap: var(--adc-gap, var(--ha-space-2, 8px)); }
   .wrap.native .chip {
     height: auto;
-    padding: 0;
-    gap: 3px;
+    padding: var(--adc-native-padding, 0);
+    gap: var(--adc-native-gap, 3px);
     border: none;
-    background: none;
+    background: var(--adc-native-background, none);
     box-shadow: none;
-    border-radius: 0;
-    color: var(--ha-heading-badge-text-color, var(--secondary-text-color));
-    font-size: var(--ha-heading-badge-font-size, var(--ha-font-size-m, 14px));
-    font-weight: var(--ha-heading-badge-font-weight, 400);
-    line-height: var(--ha-heading-badge-line-height, 20px);
+    border-radius: var(--adc-native-border-radius, 0);
+    color: var(--adc-native-text-color, var(--ha-heading-badge-text-color, var(--secondary-text-color)));
+    font-size: var(--adc-native-font-size, var(--ha-heading-badge-font-size, var(--ha-font-size-m, 14px)));
+    font-weight: var(--adc-native-font-weight, var(--ha-heading-badge-font-weight, 400));
+    line-height: var(--adc-native-line-height, var(--ha-heading-badge-line-height, 20px));
   }
   .wrap.native .icon { width: auto; height: auto; background: none; margin-left: 0; }
-  .wrap.native ha-icon, .wrap.native ha-state-icon { --mdc-icon-size: 16px; }
+  .wrap.native ha-icon, .wrap.native ha-state-icon { --mdc-icon-size: var(--adc-native-icon-size, 16px); }
   .wrap.native .name { display: none; }
   .wrap.native .value { font: inherit; color: inherit; }
 
