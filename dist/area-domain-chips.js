@@ -12,7 +12,7 @@
  * https://github.com/Gessink/area-domain-chips
  */
 
-const VERSION = "1.7.0";
+const VERSION = "1.7.1";
 
 /* ------------------------------------------------------------------ *
  * State helpers
@@ -3105,7 +3105,14 @@ class AreaAdaptiveLightingBadge extends HTMLElement {
         this._tap();
       }
     });
-    this.hidden = true;
+  }
+
+  // Hidden until it knows there is something to show. Not set in the
+  // constructor: an element made with createElement may not get attributes
+  // there, and the browser then hands back an empty unknown element instead.
+  connectedCallback() {
+    if (this._key === null) this.hidden = true;
+    this._update();
   }
 
   set areas(areas) {
