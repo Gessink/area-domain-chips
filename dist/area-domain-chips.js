@@ -12,7 +12,7 @@
  * https://github.com/Gessink/area-domain-chips
  */
 
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 
 /* ------------------------------------------------------------------ *
  * State helpers
@@ -2155,6 +2155,7 @@ class AreaSectionHeader extends HTMLElement {
     this._hass = null;
     this._built = false;
     this._chipsEl = null;
+    this._adaptiveEl = null;
     this._headingEl = null;
     this._iconEl = null;
     this._lastArea = null;
@@ -2322,11 +2323,17 @@ class AreaSectionHeader extends HTMLElement {
     // "no chips at all" and is left as-is; leaving the key out entirely gets
     // the default set.
     var chips = Array.isArray(this._config.chips) ? this._config.chips : DEFAULT_HEADER_CHIPS;
-    if (chips.length) {
-      var badges = document.createElement("div");
+    // The Adaptive Lighting badge shows up by itself when a switch of that
+    // integration covers a light in the area; `adaptive_lighting: false`
+    // leaves it out.
+    var withAdaptive = this._config.adaptive_lighting !== false;
+    var badges = null;
+    if (chips.length || withAdaptive) {
+      badges = document.createElement("div");
       badges.className = "badges";
       container.appendChild(badges);
-
+    }
+    if (chips.length) {
       this._chipsEl = document.createElement("area-domain-chips");
       this._chipsEl.setConfig({
         type: "custom:area-domain-chips",
@@ -2341,6 +2348,14 @@ class AreaSectionHeader extends HTMLElement {
       badges.appendChild(this._chipsEl);
     } else {
       this._chipsEl = null;
+    }
+
+    if (withAdaptive) {
+      this._adaptiveEl = document.createElement("area-adaptive-lighting-badge");
+      this._adaptiveEl.areas = this._areas();
+      badges.appendChild(this._adaptiveEl);
+    } else {
+      this._adaptiveEl = null;
     }
 
     this._built = true;
@@ -2386,6 +2401,9 @@ class AreaSectionHeader extends HTMLElement {
     // Always pass hass to chips so entity states stay current.
     if (this._chipsEl) {
       this._chipsEl.hass = this._hass;
+    }
+    if (this._adaptiveEl) {
+      this._adaptiveEl.hass = this._hass;
     }
   }
 
@@ -2478,6 +2496,8 @@ const HEADER_STYLES = `
   }
   .badges {
     display: flex;
+    align-items: center;
+    gap: var(--ha-space-2, 8px);
     flex: 0 1 auto;
     min-width: 0;
     overflow: auto;
@@ -2844,3 +2864,507 @@ console.info(
   "color:#fff;background:#4caf50;font-weight:700",
   "color:#4caf50;background:#fff;font-weight:700"
 );
+
+/* ------------------------------------------------------------------ *
+ * Adaptive Lighting
+ * -----------------
+ * Two small pieces for the Adaptive Lighting integration
+ * (basnijholt/adaptive-lighting):
+ *
+ * - a heading badge in area-section-header that shows whether the lights
+ *   of the area follow Adaptive Lighting, were taken over by hand, or are
+ *   in sleep mode, and puts them back on automatic with a tap;
+ * - a tile feature, `custom:adaptive-lighting-feature`, with the same three
+ *   states as buttons: Automatic, Manual and Night light.
+ *
+ * Both find the Adaptive Lighting switches that cover a light through the
+ * switch's `configuration.lights` attribute, which Adaptive Lighting only
+ * fills when `include_config_in_attributes` is on for that instance. Light
+ * groups (and Lightener lights, which list their lights the same way) are
+ * expanded, so a switch on a group also covers the group's members and the
+ * other way round.
+ * ------------------------------------------------------------------ */
+
+const AL_PREFIX = "switch.adaptive_lighting_";
+const AL_SUB_SWITCHES = ["_sleep_mode", "_adapt_brightness", "_adapt_color"];
+
+const AL_ICONS = {
+  auto: "mdi:sun-clock-outline",
+  manual: "mdi:hand-back-right-outline",
+  sleep: "mdi:weather-night",
+  off: "mdi:sun-off-outline",
+};
+
+const AL_TEXT = {
+  nl: {
+    auto: "Automatisch",
+    manual: "Handmatig",
+    sleep: "Nachtlicht",
+    off: "Adaptive Lighting uit",
+    manualBrightness: "helderheid handmatig",
+    manualColor: "kleur handmatig",
+    tapAuto: "Tik om terug te gaan naar automatisch",
+    badgeAuto: "Adaptive Lighting: automatisch",
+  },
+  en: {
+    auto: "Automatic",
+    manual: "Manual",
+    sleep: "Night light",
+    off: "Adaptive Lighting off",
+    manualBrightness: "brightness manual",
+    manualColor: "colour manual",
+    tapAuto: "Tap to go back to automatic",
+    badgeAuto: "Adaptive Lighting: automatic",
+  },
+};
+
+function alText(hass, key) {
+  const lang = ((hass && hass.language) || "en").slice(0, 2);
+  return (AL_TEXT[lang] || AL_TEXT.en)[key];
+}
+
+// Every Adaptive Lighting main switch that lists its lights.
+function alSwitches(hass) {
+  if (!hass || !hass.states) return [];
+  return Object.keys(hass.states).filter((id) => {
+    if (!id.startsWith(AL_PREFIX)) return false;
+    if (AL_SUB_SWITCHES.some((suffix) => id.endsWith(suffix))) return false;
+    const cfg = hass.states[id].attributes.configuration;
+    return cfg && Array.isArray(cfg.lights) && cfg.lights.length > 0;
+  });
+}
+
+function alSwitchLights(hass, switchId) {
+  const stateObj = hass.states[switchId];
+  const cfg = stateObj && stateObj.attributes.configuration;
+  return cfg && Array.isArray(cfg.lights) ? cfg.lights : [];
+}
+
+// A light plus, for a group or Lightener light, all its members, recursively.
+function alExpand(hass, entityId, seen) {
+  const out = seen || new Set();
+  if (out.has(entityId)) return out;
+  out.add(entityId);
+  const stateObj = hass.states[entityId];
+  const members = stateObj ? groupMembers(stateObj) : null;
+  (members || []).forEach((m) => alExpand(hass, m, out));
+  return out;
+}
+
+// The switches that act on this light: they list it, a group it is in, or
+// one of its members.
+function alSwitchesForLight(hass, entityId) {
+  const mine = alExpand(hass, entityId);
+  return alSwitches(hass).filter((sw) => {
+    const covered = new Set();
+    alSwitchLights(hass, sw).forEach((l) => alExpand(hass, l, covered));
+    if (covered.has(entityId)) return true;
+    return [...mine].some((id) => covered.has(id));
+  });
+}
+
+// The switches that act on a light in one of these areas.
+function alSwitchesForAreas(hass, areaIds) {
+  const wanted = new Set(areaIds);
+  return alSwitches(hass).filter((sw) => {
+    const covered = new Set();
+    alSwitchLights(hass, sw).forEach((l) => alExpand(hass, l, covered));
+    return [...covered].some((id) => wanted.has(entityAreaId(hass, id)));
+  });
+}
+
+function alSleepSwitch(hass, switchId) {
+  const id = `${switchId}_sleep_mode`;
+  return hass.states[id] ? id : null;
+}
+
+// One state for a set of switches: off when every switch is off, otherwise
+// sleep, then manual, then automatic.
+function alState(hass, switchIds, entityId) {
+  const result = { state: "auto", brightness: false, color: false };
+  if (!switchIds.length) return null;
+  const on = switchIds.filter((sw) => hass.states[sw] && hass.states[sw].state === "on");
+  if (!on.length) {
+    result.state = "off";
+    return result;
+  }
+  const watched = entityId ? alExpand(hass, entityId) : null;
+  const hit = (list) =>
+    Array.isArray(list) && list.some((id) => !watched || watched.has(id));
+  let manual = false;
+  on.forEach((sw) => {
+    const attrs = hass.states[sw].attributes;
+    if (hit(attrs.manual_control)) manual = true;
+    if (hit(attrs.manual_control_brightness)) result.brightness = true;
+    if (hit(attrs.manual_control_color)) result.color = true;
+  });
+  const sleeping = on.some((sw) => {
+    const sleep = alSleepSwitch(hass, sw);
+    return sleep && hass.states[sleep].state === "on";
+  });
+  if (sleeping) result.state = "sleep";
+  else if (manual || result.brightness || result.color) result.state = "manual";
+  return result;
+}
+
+// Back to automatic: the switch on, sleep mode off, manual control cleared.
+async function alSetAuto(hass, switchIds) {
+  for (const sw of switchIds) {
+    if (hass.states[sw] && hass.states[sw].state !== "on") {
+      await hass.callService("switch", "turn_on", {}, { entity_id: sw });
+    }
+    const sleep = alSleepSwitch(hass, sw);
+    if (sleep && hass.states[sleep].state === "on") {
+      await hass.callService("switch", "turn_off", {}, { entity_id: sleep });
+    }
+    await hass.callService("adaptive_lighting", "set_manual_control", {
+      entity_id: sw,
+      manual_control: false,
+    });
+  }
+}
+
+async function alSetManual(hass, switchIds) {
+  for (const sw of switchIds) {
+    await hass.callService("adaptive_lighting", "set_manual_control", {
+      entity_id: sw,
+      manual_control: true,
+    });
+  }
+}
+
+// Night light: sleep mode on for every switch, then the light on if it is
+// off. Pressed again while on, it turns sleep mode off.
+async function alToggleNight(hass, switchIds, entityId, sleeping) {
+  const sleeps = switchIds.map((sw) => alSleepSwitch(hass, sw)).filter(Boolean);
+  if (!sleeps.length) return;
+  await hass.callService("switch", sleeping ? "turn_off" : "turn_on", {}, { entity_id: sleeps });
+  if (!sleeping && entityId && hass.states[entityId] && hass.states[entityId].state !== "on") {
+    await hass.callService("light", "turn_on", {}, { entity_id: entityId });
+  }
+}
+
+/* -------------------- heading badge -------------------- */
+
+const AL_BADGE_STYLES = `
+  :host { display: inline-flex; }
+  :host([hidden]) { display: none; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--adc-native-gap, 3px);
+    padding: var(--adc-native-padding, 0);
+    background: var(--adc-native-background, none);
+    border-radius: var(--adc-native-border-radius, 0);
+    color: var(--adc-native-text-color, var(--ha-heading-badge-text-color, var(--secondary-text-color)));
+    font-size: var(--adc-native-font-size, var(--ha-heading-badge-font-size, var(--ha-font-size-m, 14px)));
+    line-height: var(--adc-native-line-height, var(--ha-heading-badge-line-height, 20px));
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  ha-icon {
+    --mdc-icon-size: var(--adc-native-icon-size, 16px);
+    display: inline-flex;
+    color: var(--al-color, inherit);
+  }
+`;
+
+const AL_BADGE_COLORS = {
+  auto: "var(--secondary-text-color)",
+  manual: "var(--amber-color, #ffc107)",
+  sleep: "var(--deep-purple-color, #673ab7)",
+  off: "var(--disabled-color, #bdbdbd)",
+};
+
+class AreaAdaptiveLightingBadge extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._areas = [];
+    this._key = null;
+    const style = document.createElement("style");
+    style.textContent = AL_BADGE_STYLES;
+    this.shadowRoot.appendChild(style);
+    this._chip = document.createElement("div");
+    this._chip.className = "chip";
+    this._chip.setAttribute("role", "button");
+    this._chip.setAttribute("tabindex", "0");
+    this._icon = document.createElement("ha-icon");
+    this._chip.appendChild(this._icon);
+    this.shadowRoot.appendChild(this._chip);
+    this._chip.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this._tap();
+    });
+    this._chip.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        this._tap();
+      }
+    });
+    this.hidden = true;
+  }
+
+  set areas(areas) {
+    this._areas = areas || [];
+    this._key = null;
+    this._update();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._update();
+  }
+
+  _switches() {
+    return this._hass ? alSwitchesForAreas(this._hass, this._areas) : [];
+  }
+
+  _update() {
+    if (!this._hass) return;
+    const switches = this._switches();
+    const info = alState(this._hass, switches);
+    if (!info) {
+      this.hidden = true;
+      this._key = null;
+      return;
+    }
+    const key = `${this._hass.language}|${info.state}|${info.brightness}|${info.color}`;
+    if (key === this._key) return;
+    this._key = key;
+    this.hidden = false;
+    this._icon.icon = AL_ICONS[info.state];
+    this._chip.style.setProperty("--al-color", AL_BADGE_COLORS[info.state]);
+    let title = info.state === "auto" ? alText(this._hass, "badgeAuto") : alText(this._hass, info.state);
+    if (info.state === "manual") {
+      const parts = [];
+      if (info.brightness) parts.push(alText(this._hass, "manualBrightness"));
+      if (info.color) parts.push(alText(this._hass, "manualColor"));
+      if (parts.length) title += ` (${parts.join(", ")})`;
+    }
+    if (info.state !== "auto") title += `. ${alText(this._hass, "tapAuto")}`;
+    this._chip.title = title;
+    this._chip.setAttribute("aria-label", title);
+  }
+
+  _tap() {
+    if (!this._hass) return;
+    const switches = this._switches();
+    const info = alState(this._hass, switches);
+    if (!info) return;
+    if (info.state === "auto") {
+      this.dispatchEvent(
+        new CustomEvent("hass-more-info", {
+          detail: { entityId: switches[0] },
+          bubbles: true,
+          composed: true,
+        })
+      );
+      return;
+    }
+    alSetAuto(this._hass, switches);
+  }
+}
+
+customElements.define("area-adaptive-lighting-badge", AreaAdaptiveLightingBadge);
+
+/* -------------------- tile feature -------------------- */
+
+const AL_FEATURE_TAG = "adaptive-lighting-feature";
+
+const AL_FEATURE_STYLES = `
+  :host { display: block; }
+  .row {
+    display: flex;
+    gap: var(--feature-button-spacing, 12px);
+    height: var(--feature-height, 42px);
+  }
+  button {
+    flex: 1 1 0;
+    min-width: 0;
+    container-type: inline-size;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: none;
+    margin: 0;
+    padding: 0 8px;
+    border-radius: var(--feature-border-radius, 12px);
+    background: color-mix(in srgb, var(--disabled-color, #bdbdbd) 20%, transparent);
+    color: var(--primary-text-color);
+    font: inherit;
+    font-size: var(--ha-font-size-s, 12px);
+    font-weight: var(--ha-font-weight-medium, 500);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 180ms ease-in-out;
+  }
+  button:focus-visible { outline: 2px solid var(--feature-color, var(--primary-color)); outline-offset: 2px; }
+  button.active {
+    background: color-mix(in srgb, var(--al-color) 28%, transparent);
+  }
+  button.active ha-icon { color: var(--al-color); }
+  ha-icon { --mdc-icon-size: 20px; display: inline-flex; flex: none; }
+  .label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @container (max-width: 84px) {
+    .label { display: none; }
+  }
+`;
+
+const AL_FEATURE_COLORS = {
+  auto: "var(--feature-color, var(--amber-color, #ffc107))",
+  manual: "var(--amber-color, #ffc107)",
+  sleep: "var(--deep-purple-color, #673ab7)",
+};
+
+class AdaptiveLightingFeature extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._context = null;
+    this._stateObj = null;
+    this._built = false;
+    this._buttons = {};
+    this._key = null;
+  }
+
+  static getStubConfig() {
+    return { type: `custom:${AL_FEATURE_TAG}` };
+  }
+
+  setConfig(config) {
+    if (!config || typeof config !== "object") throw new Error("Invalid configuration");
+    this._config = config;
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set context(context) {
+    this._context = context;
+    this._render();
+  }
+
+  get context() {
+    return this._context;
+  }
+
+  set stateObj(stateObj) {
+    this._stateObj = stateObj;
+    this._render();
+  }
+
+  set color(_color) {}
+
+  set position(_position) {}
+
+  _entityId() {
+    if (this._context && this._context.entity_id) return this._context.entity_id;
+    return this._stateObj ? this._stateObj.entity_id : null;
+  }
+
+  _build() {
+    const root = this.shadowRoot;
+    root.innerHTML = "";
+    const style = document.createElement("style");
+    style.textContent = AL_FEATURE_STYLES;
+    root.appendChild(style);
+    const row = document.createElement("div");
+    row.className = "row";
+    root.appendChild(row);
+    ["auto", "manual", "sleep"].forEach((mode) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.style.setProperty("--al-color", AL_FEATURE_COLORS[mode]);
+      const icon = document.createElement("ha-icon");
+      icon.icon = AL_ICONS[mode];
+      const label = document.createElement("span");
+      label.className = "label";
+      btn.appendChild(icon);
+      btn.appendChild(label);
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this._press(mode);
+      });
+      row.appendChild(btn);
+      this._buttons[mode] = { btn, label };
+    });
+    this._built = true;
+  }
+
+  _render() {
+    if (!this._config || !this._hass) return;
+    const entityId = this._entityId();
+    const switches = entityId ? alSwitchesForLight(this._hass, entityId) : [];
+    const info = alState(this._hass, switches, entityId);
+    if (!info) {
+      this.style.display = "none";
+      return;
+    }
+    this.style.display = "";
+    if (!this._built) this._build();
+
+    const key = `${this._hass.language}|${info.state}|${info.brightness}|${info.color}`;
+    if (key === this._key) return;
+    this._key = key;
+
+    Object.keys(this._buttons).forEach((mode) => {
+      const { btn, label } = this._buttons[mode];
+      label.textContent = alText(this._hass, mode);
+      btn.classList.toggle("active", info.state === mode);
+      let title = alText(this._hass, mode);
+      if (mode === "manual" && info.state === "manual") {
+        const parts = [];
+        if (info.brightness) parts.push(alText(this._hass, "manualBrightness"));
+        if (info.color) parts.push(alText(this._hass, "manualColor"));
+        if (parts.length) title += `: ${parts.join(", ")}`;
+      }
+      if (mode === "auto" && info.state === "off") title = alText(this._hass, "off");
+      btn.title = title;
+      btn.setAttribute("aria-label", title);
+      btn.setAttribute("aria-pressed", info.state === mode ? "true" : "false");
+    });
+  }
+
+  _press(mode) {
+    const entityId = this._entityId();
+    if (!this._hass || !entityId) return;
+    const switches = alSwitchesForLight(this._hass, entityId);
+    const info = alState(this._hass, switches, entityId);
+    if (!info) return;
+    if (mode === "auto") alSetAuto(this._hass, switches);
+    else if (mode === "manual") alSetManual(this._hass, switches);
+    else if (mode === "sleep") alToggleNight(this._hass, switches, entityId, info.state === "sleep");
+  }
+}
+
+customElements.define(AL_FEATURE_TAG, AdaptiveLightingFeature);
+
+window.customCardFeatures = window.customCardFeatures || [];
+window.customCardFeatures.push({
+  type: AL_FEATURE_TAG,
+  name: "Adaptive Lighting",
+  configurable: false,
+  isSupported: (hass, context) => {
+    const entityId = context && context.entity_id;
+    if (!entityId || !entityId.startsWith("light.")) return false;
+    return alSwitchesForLight(hass, entityId).length > 0;
+  },
+});

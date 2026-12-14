@@ -436,6 +436,40 @@ A `navigation_path` with no leading slash is read as relative to whichever dashb
 
 An absolute path (starting with `/`) is used exactly as given, unchanged — for a header that should always jump to one specific dashboard regardless of where it is placed.
 
+## Adaptive Lighting
+
+Two pieces for the [Adaptive Lighting](https://github.com/basnijholt/adaptive-lighting) integration. Both find the Adaptive Lighting switches that cover a light through the switch's `configuration.lights` attribute, which Adaptive Lighting only fills when **`include_config_in_attributes`** is on for that instance (Settings › Devices & services › Adaptive Lighting › Configure › Advanced). Light groups and Lightener lights are expanded, so a switch on a group also covers the group's members, and a member's tile also sees the switch on its group.
+
+### Heading badge
+
+An area section header shows one extra badge as soon as an Adaptive Lighting switch covers a light in its area. Nothing to configure; `adaptive_lighting: false` leaves it out.
+
+| Icon | Meaning | Tap |
+| --- | --- | --- |
+| `mdi:sun-clock-outline`, grey | The lights follow Adaptive Lighting | Opens the switch |
+| `mdi:hand-back-right-outline`, amber | Taken over by hand (a dimmer turned, a colour picked) | Back to automatic |
+| `mdi:weather-night`, purple | Sleep mode on | Back to automatic |
+| `mdi:sun-off-outline`, grey | Every covering switch is off | Back to automatic |
+
+"Back to automatic" turns the switch on, turns sleep mode off and clears manual control (`adaptive_lighting.set_manual_control` with `manual_control: false`), for every switch that covers the area. The tooltip says what was taken over: brightness, colour or both.
+
+### Tile feature
+
+```yaml
+type: tile
+entity: light.bedroom
+features:
+  - type: custom:adaptive-lighting-feature
+```
+
+A row of three buttons, the one that applies highlighted:
+
+- **Automatic**: back to automatic, as above.
+- **Manual**: marks the light as manually controlled, so Adaptive Lighting leaves it alone until it is turned off and on again.
+- **Night light**: sleep mode on for every switch that covers the light, and the light on if it was off. Pressed again, sleep mode goes off.
+
+The feature only appears for a light that a switch covers; on any other tile it hides itself, and the tile card editor only offers it there. On a narrow tile the labels drop and the icons stay. [area-domain-strategies](https://github.com/Gessink/area-domain-strategies) 1.17.0 and later add it by itself to the full tiles of such lights on its room and tab pages.
+
 ## License
 
 MIT
